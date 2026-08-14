@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Verify that this Go fork installs beside the Rust sctui implementation.
+set -u
+cd "$(dirname "$0")/../.." || exit 1
+
+nix build --max-jobs auto --cores 0 . --print-build-logs || exit $?
+
+status=0
+if [ ! -x result/bin/sctui-go ]; then
+	printf '%s\n' 'expected executable result/bin/sctui-go is missing' >&2
+	status=1
+fi
+
+if [ -e result/bin/sctui ]; then
+	printf '%s\n' 'obsolete executable result/bin/sctui is still present' >&2
+	status=1
+fi
+
+system="$(nix eval --raw --impure --expr builtins.currentSystem)"
+app_program="$(nix eval --raw ".#apps.${system}.default.program")" || exit $?
+case "$app_program" in
+	*/bin/sctui-go) ;;
+	*)
+		printf 'nix run targets %s instead of sctui-go\n' "$app_program" >&2
+		status=1
+		;;
+esac
+
+exit "$status"

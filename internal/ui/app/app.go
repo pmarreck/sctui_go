@@ -644,14 +644,14 @@ func (a *App) renderFooter() string {
 	// Add view-specific help
 	switch a.currentView {
 	case ViewSearch:
-		helpText += " • Enter: Search • ↑↓: Navigate • Enter: Select • Click/DblClick: Select/Play"
+		helpText += " • Enter: Search • ↑↓: Navigate • PgUp/Dn: Page • Enter: Select • Click/DblClick: Select/Play"
 	case ViewPlayer:
 		// Player-specific controls already shown above
 		helpText += ""
 	case ViewPlaylists:
-		helpText += " • ↑↓: Navigate • →/Enter: Open/Play • ←/Esc: Back"
+		helpText += " • ↑↓: Navigate • PgUp/Dn: Page • →/Enter: Open/Play • ←/Esc: Back"
 	case ViewFavorites:
-		helpText += " • ↑↓: Navigate • Enter: Play"
+		helpText += " • ↑↓: Navigate • PgUp/Dn: Page • Enter: Play"
 	}
 
 	footerLines := []string{helpText}
@@ -782,17 +782,21 @@ func (a *App) handlePlaylistsKey(msg tea.KeyMsg) tea.Cmd {
 		if a.playlistsMode == playlistModeList {
 			return a.openSelectedPlaylist()
 		}
-	case tea.KeyUp:
-		if a.playlistsMode == playlistModeTracks {
-			a.playlistTrackIndex = moveIndex(a.playlistTrackIndex, len(a.playlistTracks), -1)
-		} else {
-			a.playlistSelectedIndex = moveIndex(a.playlistSelectedIndex, len(a.playlists), -1)
+	case tea.KeyUp, tea.KeyDown, tea.KeyPgUp, tea.KeyPgDown:
+		delta := 1
+		if msg.Type == tea.KeyUp {
+			delta = -1
 		}
-	case tea.KeyDown:
+		if msg.Type == tea.KeyPgUp {
+			delta = -a.libraryVisibleItems()
+		}
+		if msg.Type == tea.KeyPgDown {
+			delta = a.libraryVisibleItems()
+		}
 		if a.playlistsMode == playlistModeTracks {
-			a.playlistTrackIndex = moveIndex(a.playlistTrackIndex, len(a.playlistTracks), 1)
+			a.playlistTrackIndex = moveIndex(a.playlistTrackIndex, len(a.playlistTracks), delta)
 		} else {
-			a.playlistSelectedIndex = moveIndex(a.playlistSelectedIndex, len(a.playlists), 1)
+			a.playlistSelectedIndex = moveIndex(a.playlistSelectedIndex, len(a.playlists), delta)
 		}
 	case tea.KeyEsc:
 		if a.playlistsMode == playlistModeTracks {
@@ -836,10 +840,18 @@ func (a *App) openSelectedPlaylist() tea.Cmd {
 
 func (a *App) handleFavoritesKey(msg tea.KeyMsg) tea.Cmd {
 	switch msg.Type {
-	case tea.KeyUp:
-		a.favoriteSelectedIndex = moveIndex(a.favoriteSelectedIndex, len(a.favoriteTracks), -1)
-	case tea.KeyDown:
-		a.favoriteSelectedIndex = moveIndex(a.favoriteSelectedIndex, len(a.favoriteTracks), 1)
+	case tea.KeyUp, tea.KeyDown, tea.KeyPgUp, tea.KeyPgDown:
+		delta := 1
+		if msg.Type == tea.KeyUp {
+			delta = -1
+		}
+		if msg.Type == tea.KeyPgUp {
+			delta = -a.libraryVisibleItems()
+		}
+		if msg.Type == tea.KeyPgDown {
+			delta = a.libraryVisibleItems()
+		}
+		a.favoriteSelectedIndex = moveIndex(a.favoriteSelectedIndex, len(a.favoriteTracks), delta)
 	case tea.KeyEnter:
 		if len(a.favoriteTracks) == 0 {
 			return nil

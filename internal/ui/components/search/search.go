@@ -167,6 +167,20 @@ func (s *SearchComponent) handleResultsState(msg tea.KeyMsg) (tea.Model, tea.Cmd
 		}
 		return s, nil
 
+	case tea.KeyPgUp:
+		s.selectedIndex -= s.visibleResultCount()
+		if s.selectedIndex < 0 {
+			s.selectedIndex = 0
+		}
+		return s, nil
+
+	case tea.KeyPgDown:
+		s.selectedIndex += s.visibleResultCount()
+		if s.selectedIndex >= len(s.results) {
+			s.selectedIndex = len(s.results) - 1
+		}
+		return s, nil
+
 	case tea.KeyEnter:
 		if s.selectedIndex < len(s.results) {
 			s.selectedTrack = &s.results[s.selectedIndex]
@@ -334,6 +348,19 @@ func (s *SearchComponent) visibleResultWindow() (int, int) {
 	return visibleStart, visibleEnd
 }
 
+// visibleResultCount returns the rendered page size for page-key navigation,
+// keeping regular and compact layouts aligned with their visible result window.
+func (s *SearchComponent) visibleResultCount() int {
+	start, end := s.visibleResultWindow()
+	if s.usesCompactLayout() {
+		start, end = s.compactResultWindow()
+	}
+	if end-start < 1 {
+		return 1
+	}
+	return end - start
+}
+
 // SelectVisibleResultAtRow selects the rendered result at a component-local
 // row. It rejects clicks on headers, borders, help text, and non-result states.
 func (s *SearchComponent) SelectVisibleResultAtRow(row int) bool {
@@ -438,7 +465,7 @@ func (s *SearchComponent) renderResultsView() string {
 		lipgloss.JoinVertical(lipgloss.Left, resultItems...),
 	)
 
-	help := styles.HelpStyle.Render("↑↓: Navigate • Enter: Select • Esc: Back to search")
+	help := styles.HelpStyle.Render("↑↓: Navigate • PgUp/Dn: Page • Enter: Select • Esc: Back to search")
 
 	return lipgloss.JoinVertical(
 		lipgloss.Left,

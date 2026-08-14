@@ -72,10 +72,10 @@ This application uses SoundCloud's undocumented internal API through a reverse-e
 
 🎵 **TUI Navigation:**
 - **Tab/Shift+Tab**: Switch between Search/Player/Playlists/Favorites views
-- **Search View**: Enter to search, ↑↓ to navigate, Enter to select, click to select, double-click to play
+- **Search View**: Enter to search, ↑↓ to navigate, PgUp/PgDn to page, Enter to select, click to select, double-click to play
 - **Player View**: Space (play/pause), ←→ (seek 10s), Shift+←→ (previous/next track for playlists and Favorites), +/- (volume), f (toggle favorite)
-- **Playlists View**: ↑↓ to navigate, →/Enter to open a playlist or play a track, ←/Esc to go back
-- **Favorites View**: ↑↓ to navigate liked tracks, Enter to play
+- **Playlists View**: ↑↓ to navigate, PgUp/PgDn to page, →/Enter to open a playlist or play a track, ←/Esc to go back
+- **Favorites View**: ↑↓ to navigate liked tracks, PgUp/PgDn to page, Enter to play
 - **F5**: Refresh personal playlists, Favorites, and an opened playlist's tracks
 - **Global Controls**: Audio controls and `f` favorite toggling work from any view outside Search text entry
 
@@ -107,14 +107,14 @@ cd sctui
 ./test
 ```
 
-`./build` writes the runnable binary to `bin/sctui`. It includes `ffmpeg` and
+`./build` writes the runnable binary to `bin/sctui-go`. It includes `ffmpeg` and
 `sqlite3` in its runtime PATH for HLS decoding and browser-session discovery.
 
 ## Usage
 
 ### Interactive TUI Mode (Default)
 ```bash
-./bin/sctui
+./bin/sctui-go
 ```
 
 Launches the full interactive Terminal UI with audio playback capabilities.
@@ -122,34 +122,34 @@ Launches the full interactive Terminal UI with audio playback capabilities.
 ### CLI Mode Examples
 ```bash
 # Search for tracks
-./bin/sctui --search "lofi hip hop"
+./bin/sctui-go --search "lofi hip hop"
 
 # Get track information
-./bin/sctui --track "https://soundcloud.com/artist/track"
+./bin/sctui-go --track "https://soundcloud.com/artist/track"
 
 # Play a track directly
-./bin/sctui --play "https://soundcloud.com/artist/track"
+./bin/sctui-go --play "https://soundcloud.com/artist/track"
 
 # Inspect the detected SoundCloud session and list your playlists
-./bin/sctui --whoami
-./bin/sctui --playlists
+./bin/sctui-go --whoami
+./bin/sctui-go --playlists
 
 # Show help
-./bin/sctui --help
+./bin/sctui-go --help
 ```
 
 ### TUI Controls
 - **Tab/Shift+Tab**: Navigate between views
 - **Search View**: 
   - Type to search, Enter to execute
-  - ↑↓ to navigate results, Enter to play
+  - ↑↓ to navigate results, PgUp/PgDn to page, Enter to play
   - Click to select a result, double-click to play it
 - **Playlists View**:
-  - ↑↓ to navigate playlists or playlist tracks
+  - ↑↓ to navigate playlists or playlist tracks, PgUp/PgDn to page
   - →/Enter to open a playlist or play the selected track
   - ←/Esc to return from playlist tracks to the playlist list
 - **Favorites View**:
-  - ↑↓ to navigate liked tracks, Enter to play
+  - ↑↓ to navigate liked tracks, PgUp/PgDn to page, Enter to play
 - **F5**: Refresh playlists, Favorites, and the currently opened playlist
 - **Global Audio Controls** (work from any view):
   - **Space**: Play/Pause
@@ -169,9 +169,9 @@ Launches the full interactive Terminal UI with audio playback capabilities.
 ### Build and Test Commands
 
 ```bash
-./build          # Reproducible Nix package build; writes bin/sctui
+./build          # Reproducible Nix package build; writes bin/sctui-go
 ./test           # Full hermetic Nix test suite, matching Mechatron CI
-nix run          # Build and launch the TUI without staging bin/sctui
+nix run          # Build and launch the TUI without staging bin/sctui-go
 nix develop      # Enter a Go, ffmpeg, sqlite3, and audio development shell
 ```
 

@@ -473,6 +473,7 @@ func TestApp_FooterUsesCompactGlobalHelp(t *testing.T) {
 	assert.Contains(t, view, "[Shift-]Tab: [Previous/]Next View")
 	assert.Contains(t, view, "F5: Refresh Library")
 	assert.Contains(t, view, "Ctrl+C/Q: Quit")
+	assert.Contains(t, view, "PgUp/Dn: Page")
 	assert.NotContains(t, view, "Tab: Next View")
 	assert.NotContains(t, view, "Ctrl+C/Ctrl+Q: Quit")
 }
@@ -516,6 +517,93 @@ func TestApp_PlaylistsTabWindowsManyPlaylistsAroundSelection(t *testing.T) {
 	view := application.View()
 	assert.Contains(t, view, "Playlist 030")
 	assert.NotContains(t, view, "Playlist 001")
+}
+
+func TestApp_PageKeysNavigateLibraryLists(t *testing.T) {
+	playlists := make([]soundcloud.Playlist, 30)
+	tracks := make([]soundcloud.Track, 30)
+	for i := range playlists {
+		playlists[i] = soundcloud.Playlist{ID: int64(i + 1), Title: fmt.Sprintf("Playlist %03d", i+1), TrackCount: len(tracks)}
+		tracks[i] = soundcloud.Track{ID: int64(i + 1), Title: fmt.Sprintf("Track %03d", i+1)}
+	}
+
+	application := app.NewAppWithDependencies(
+		&MockSoundCloudClient{
+			LibraryFunc:     func() ([]soundcloud.Playlist, error) { return playlists, nil },
+			PlaylistFunc:    func(int64) ([]soundcloud.Track, error) { return tracks, nil },
+			FavoritesFunc:   func() ([]soundcloud.Track, error) { return tracks, nil },
+			Authenticated:   true,
+			AuthSourceValue: "Firefox (default)",
+		},
+		&MockAudioPlayer{},
+		&MockStreamExtractor{},
+	)
+	updated, _ := application.Update(tea.WindowSizeMsg{Width: 200, Height: 24})
+	application = updated.(*app.App)
+
+	// Playlists list has nine visible rows at this terminal size.
+	updated, _ = application.Update(tea.KeyMsg{Type: tea.KeyTab})
+	application = updated.(*app.App)
+	updated, playlistsCmd := application.Update(tea.KeyMsg{Type: tea.KeyTab})
+	application = updated.(*app.App)
+	require.NotNil(t, playlistsCmd)
+	updated, _ = application.Update(playlistsCmd())
+	application = updated.(*app.App)
+	updated, _ = application.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	application = updated.(*app.App)
+	assert.Contains(t, application.View(), "▶ Playlist 010")
+	for range 20 {
+		updated, _ = application.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+		application = updated.(*app.App)
+	}
+	assert.Contains(t, application.View(), "▶ Playlist 030")
+	for range 20 {
+		updated, _ = application.Update(tea.KeyMsg{Type: tea.KeyPgUp})
+		application = updated.(*app.App)
+	}
+	assert.Contains(t, application.View(), "▶ Playlist 001")
+
+	// Playlist tracks use the same visible page size and clamp at both ends.
+	updated, tracksCmd := application.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	application = updated.(*app.App)
+	require.NotNil(t, tracksCmd)
+	updated, _ = application.Update(tracksCmd())
+	application = updated.(*app.App)
+	updated, _ = application.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	application = updated.(*app.App)
+	assert.Contains(t, application.View(), "▶ Track 010")
+	for range 20 {
+		updated, _ = application.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+		application = updated.(*app.App)
+	}
+	assert.Contains(t, application.View(), "▶ Track 030")
+	for range 20 {
+		updated, _ = application.Update(tea.KeyMsg{Type: tea.KeyPgUp})
+		application = updated.(*app.App)
+	}
+	assert.Contains(t, application.View(), "▶ Track 001")
+
+	// Favorites has the same bounded-list behavior as playlist tracks.
+	updated, _ = application.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	application = updated.(*app.App)
+	updated, favoritesCmd := application.Update(tea.KeyMsg{Type: tea.KeyTab})
+	application = updated.(*app.App)
+	require.NotNil(t, favoritesCmd)
+	updated, _ = application.Update(favoritesCmd())
+	application = updated.(*app.App)
+	updated, _ = application.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	application = updated.(*app.App)
+	assert.Contains(t, application.View(), "▶ Track 010")
+	for range 20 {
+		updated, _ = application.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+		application = updated.(*app.App)
+	}
+	assert.Contains(t, application.View(), "▶ Track 030")
+	for range 20 {
+		updated, _ = application.Update(tea.KeyMsg{Type: tea.KeyPgUp})
+		application = updated.(*app.App)
+	}
+	assert.Contains(t, application.View(), "▶ Track 001")
 }
 
 func TestApp_FavoritesTabLoadsAndPlaysTrack(t *testing.T) {

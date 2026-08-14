@@ -6,5 +6,11 @@ set -u
 cd "$(dirname "$0")" || exit 1
 
 system="$(nix eval --raw --impure --expr builtins.currentSystem)"
+status=0
+
 echo "Running test suite via nix (checks.${system}.test)..." >&2
-nix build --max-jobs auto --cores 0 ".#checks.${system}.test" --print-build-logs "$@"
+nix build --max-jobs auto --cores 0 ".#checks.${system}.test" --print-build-logs "$@" || status=1
+
+./tests/cli/package-layout || status=1
+
+exit "$status"

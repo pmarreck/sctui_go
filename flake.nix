@@ -56,22 +56,23 @@
 
           preBuild = goParallelism;
 
-          # sctui shells out to `sqlite3` for browser cookies and `ffmpeg` for
-          # SoundCloud AAC/HLS decoding; put both on PATH for installed runs.
+          # Keep this Go fork installable beside the Rust `sctui` program.
+          # The source package remains cmd/sctui, so rename its binary here.
           postInstall = ''
-            wrapProgram $out/bin/sctui --prefix PATH : ${lib.makeBinPath [ pkgs.sqlite pkgs.ffmpeg ]}
+            mv $out/bin/sctui $out/bin/sctui-go
+            wrapProgram $out/bin/sctui-go --prefix PATH : ${lib.makeBinPath [ pkgs.sqlite pkgs.ffmpeg ]}
           '';
 
           meta = {
             description = "SoundCloud terminal UI (search + stream playback)";
-            mainProgram = "sctui";
+            mainProgram = "sctui-go";
             platforms = lib.platforms.unix;
           };
         };
       in
       {
         # ── build ────────────────────────────────────────────────────────
-        # nix build            → ./result/bin/sctui
+        # nix build            → ./result/bin/sctui-go
         packages.default = sctui;
         packages.sctui = sctui;
 

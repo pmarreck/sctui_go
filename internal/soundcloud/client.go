@@ -9,13 +9,13 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 
 	soundcloudapi "github.com/zackradisic/soundcloud-api"
 
 	"soundcloud-tui/internal/session"
 )
 
-const apiV1 = "https://api.soundcloud.com"
 const apiV2 = "https://api-v2.soundcloud.com"
 const trackHydrationBatchSize = 50
 
@@ -25,9 +25,12 @@ type Client struct {
 	httpClient   *http.Client
 	authed       bool
 	authSource   string
-	apiBaseURL   string
 	apiV2BaseURL string
 	clientID     string
+
+	favoriteMu        sync.Mutex
+	favoriteIDs       map[int64]struct{}
+	favoriteIDsLoaded bool
 }
 
 // authTransport injects the web-session OAuth token on every request so the
@@ -311,21 +314,9 @@ func (c *Client) getV2(path string, v any) error {
 // getV2URL follows a same-origin v2 URL. SoundCloud pagination returns an
 // absolute next_href, which must not be allowed to redirect session credentials.
 func (c *Client) getV2URL(path string, v any) error {
-	baseURL := c.apiV2BaseURL
-	if baseURL == "" {
-		baseURL = apiV2
-	}
-	base, err := url.Parse(baseURL)
+	requestURL, err := c.v2RequestURL(path)
 	if err != nil {
-		return fmt.Errorf("parse api-v2 base URL: %w", err)
-	}
-	reference, err := url.Parse(path)
-	if err != nil {
-		return fmt.Errorf("parse api-v2 URL %q: %w", path, err)
-	}
-	requestURL := base.ResolveReference(reference)
-	if requestURL.Scheme != base.Scheme || requestURL.Host != base.Host {
-		return fmt.Errorf("api-v2 URL %q is outside configured host", path)
+		return err
 	}
 
 	resp, err := c.httpClient.Get(requestURL.String())
@@ -339,19 +330,50 @@ func (c *Client) getV2URL(path string, v any) error {
 	return json.NewDecoder(resp.Body).Decode(v)
 }
 
-// TrackFavorited reads the authenticated user's favorite state from the
-// canonical track response, which includes user_favorite for single tracks.
+// v2RequestURL resolves an api-v2 path or cursor and adds the web client's
+// public identity when available. Cursor URLs stay on SoundCloud's API origin.
+func (c *Client) v2RequestURL(path string) (*url.URL, error) {
+	baseURL := c.apiV2BaseURL
+	if baseURL == "" {
+		baseURL = apiV2
+	}
+	base, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse api-v2 base URL: %w", err)
+	}
+	reference, err := url.Parse(path)
+	if err != nil {
+		return nil, fmt.Errorf("parse api-v2 URL %q: %w", path, err)
+	}
+	requestURL := base.ResolveReference(reference)
+	if requestURL.Scheme != base.Scheme || requestURL.Host != base.Host {
+		return nil, fmt.Errorf("api-v2 URL %q is outside configured host", path)
+	}
+	if clientID := c.soundCloudClientID(); clientID != "" && !requestURL.Query().Has("client_id") {
+		query := requestURL.Query()
+		query.Set("client_id", clientID)
+		requestURL.RawQuery = query.Encode()
+	}
+	return requestURL, nil
+}
+
+// TrackFavorited checks the browser-compatible membership collection because
+// the public single-track endpoint rejects recovered browser OAuth sessions.
 func (c *Client) TrackFavorited(trackID int64) (bool, error) {
 	if !c.authed {
 		return false, fmt.Errorf("not signed in (no browser session found)")
 	}
-	var response struct {
-		UserFavorite bool `json:"user_favorite"`
+	if favorited, known := c.cachedFavorite(trackID); known {
+		return favorited, nil
 	}
-	if err := c.getAPI(fmt.Sprintf("/tracks/%d", trackID), &response); err != nil {
+
+	ids, err := c.fetchFavoriteIDs()
+	if err != nil {
 		return false, err
 	}
-	return response.UserFavorite, nil
+	c.replaceFavoriteIDs(ids)
+	_, favorited := ids[trackID]
+	return favorited, nil
 }
 
 // ToggleTrackFavorite reads the server state before changing it so callers can
@@ -365,35 +387,29 @@ func (c *Client) ToggleTrackFavorite(trackID int64) (bool, error) {
 	if err := c.setTrackFavorite(trackID, next); err != nil {
 		return favorited, err
 	}
+	c.setCachedFavorite(trackID, next)
 	return next, nil
 }
 
-func (c *Client) apiBase() string {
-	if c.apiBaseURL != "" {
-		return c.apiBaseURL
-	}
-	return apiV1
-}
-
-func (c *Client) getAPI(path string, v any) error {
-	resp, err := c.httpClient.Get(c.apiBase() + path)
-	if err != nil {
-		return fmt.Errorf("request %s: %w", path, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("api %s: HTTP %d", path, resp.StatusCode)
-	}
-	return json.NewDecoder(resp.Body).Decode(v)
-}
-
 func (c *Client) setTrackFavorite(trackID int64, favorited bool) error {
-	method := http.MethodPost
+	me, err := c.Me()
+	if err != nil {
+		return err
+	}
+	if me.ID == 0 {
+		return fmt.Errorf("signed-in user response had no ID")
+	}
+
+	method := http.MethodPut
 	if !favorited {
 		method = http.MethodDelete
 	}
-	path := fmt.Sprintf("/likes/tracks/%d", trackID)
-	req, err := http.NewRequest(method, c.apiBase()+path, nil)
+	path := fmt.Sprintf("/users/%d/track_likes/%d", me.ID, trackID)
+	requestURL, err := c.v2RequestURL(path)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(method, requestURL.String(), nil)
 	if err != nil {
 		return fmt.Errorf("create favorite request: %w", err)
 	}
@@ -406,9 +422,72 @@ func (c *Client) setTrackFavorite(trackID int64, favorited bool) error {
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return fmt.Errorf("api %s: HTTP %d: %s", path, resp.StatusCode, strings.TrimSpace(string(body)))
+		bodyText := strings.TrimSpace(string(body))
+		if strings.Contains(bodyText, "captcha-delivery.com/captcha") {
+			return fmt.Errorf("SoundCloud requires a browser CAPTCHA before changing favorites")
+		}
+		return fmt.Errorf("api-v2 %s: HTTP %d: %s", path, resp.StatusCode, bodyText)
 	}
 	return nil
+}
+
+func (c *Client) cachedFavorite(trackID int64) (favorited bool, known bool) {
+	c.favoriteMu.Lock()
+	defer c.favoriteMu.Unlock()
+	if !c.favoriteIDsLoaded {
+		return false, false
+	}
+	_, favorited = c.favoriteIDs[trackID]
+	return favorited, true
+}
+
+func (c *Client) replaceFavoriteIDs(ids map[int64]struct{}) {
+	c.favoriteMu.Lock()
+	defer c.favoriteMu.Unlock()
+	c.favoriteIDs = ids
+	c.favoriteIDsLoaded = true
+}
+
+func (c *Client) setCachedFavorite(trackID int64, favorited bool) {
+	c.favoriteMu.Lock()
+	defer c.favoriteMu.Unlock()
+	if !c.favoriteIDsLoaded {
+		return
+	}
+	if favorited {
+		c.favoriteIDs[trackID] = struct{}{}
+		return
+	}
+	delete(c.favoriteIDs, trackID)
+}
+
+// fetchFavoriteIDs follows SoundCloud's capped membership pages and returns a
+// complete set for cheap repeated Player-state lookups.
+func (c *Client) fetchFavoriteIDs() (map[int64]struct{}, error) {
+	type likedTrackIDsPage struct {
+		Collection []int64 `json:"collection"`
+		NextHref   string  `json:"next_href"`
+	}
+
+	ids := map[int64]struct{}{}
+	nextHref := "/me/track_likes/ids?limit=200&linked_partitioning=1"
+	seenPages := map[string]struct{}{}
+	for nextHref != "" {
+		if _, seen := seenPages[nextHref]; seen {
+			return nil, fmt.Errorf("api-v2 track-like membership pagination repeated %q", nextHref)
+		}
+		seenPages[nextHref] = struct{}{}
+
+		var page likedTrackIDsPage
+		if err := c.getV2URL(nextHref, &page); err != nil {
+			return nil, err
+		}
+		for _, id := range page.Collection {
+			ids[id] = struct{}{}
+		}
+		nextHref = page.NextHref
+	}
+	return ids, nil
 }
 
 // Me represents the authenticated SoundCloud user.
@@ -649,6 +728,7 @@ func (c *Client) FavoriteTracks() ([]Track, error) {
 	}
 
 	out := []Track{}
+	ids := map[int64]struct{}{}
 	nextHref := fmt.Sprintf("/users/%d/track_likes?limit=200&linked_partitioning=1", me.ID)
 	seenPages := map[string]struct{}{}
 	for nextHref != "" {
@@ -668,8 +748,10 @@ func (c *Client) FavoriteTracks() ([]Track, error) {
 			track := it.Track.toTrack()
 			track.Favorited = true
 			out = append(out, track)
+			ids[track.ID] = struct{}{}
 		}
 		nextHref = page.NextHref
 	}
+	c.replaceFavoriteIDs(ids)
 	return out, nil
 }

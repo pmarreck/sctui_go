@@ -21,6 +21,7 @@ annotate=[
 	internal/ui/components/search/search.go = Search state machine and renderer; accepts Bubble Tea KeySpace explicitly in text input.
 	notes/protected-playback-architecture-spike.md = Records the bounded Firefox EME/CDM observation and direct encrypted-HLS classification for SoundCloud+ tracks.
 	test = Canonical full-suite runner for the same hermetic Nix test derivation used by Mechatron Prime.
+	tests/cli/package-layout = Checks the installed Nix package exposes sctui-go without the conflicting sctui binary.
 	tests/unit/audio/ffmpeg_hls_decoder_test.go = tests ffmpeg HLS command construction, PCM output, and URL-redacted errors
 	tests/unit/ui/app_test.go = Exercises application navigation, playback, library refresh, mouse, layout, header, footer, and terminal-title behavior.
 	tests/unit/ui/pointer_seek_app_test.go = Integration tests: left-click on rendered progress bar seeks; off-bar/other-view clicks do not (App handleMouse ViewPlayer wiring)

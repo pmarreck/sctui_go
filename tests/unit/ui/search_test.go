@@ -1,6 +1,7 @@
 package ui_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/charmbracelet/bubbletea"
@@ -137,6 +138,54 @@ func TestSearchComponent_ResultNavigation(t *testing.T) {
 	updatedComponent, _ = component.Update(upMsg)
 	component = updatedComponent.(*search.SearchComponent)
 	assert.Equal(t, 1, component.GetSelectedIndex())
+}
+
+func TestSearchComponent_PageNavigationUsesVisibleResultCount(t *testing.T) {
+	results := make([]soundcloud.Track, 24)
+	for i := range results {
+		results[i] = soundcloud.Track{ID: int64(i + 1), Title: fmt.Sprintf("Track %d", i+1)}
+	}
+
+	component := search.NewSearchComponent(nil)
+	component.SetSize(80, 16) // Regular layout renders eight result rows.
+	updated, _ := component.Update(search.SearchResultsMsg{Results: results})
+	component = updated.(*search.SearchComponent)
+
+	updated, _ = component.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	component = updated.(*search.SearchComponent)
+	assert.Equal(t, 8, component.GetSelectedIndex())
+
+	updated, _ = component.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	component = updated.(*search.SearchComponent)
+	assert.Equal(t, 16, component.GetSelectedIndex())
+
+	updated, _ = component.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	component = updated.(*search.SearchComponent)
+	assert.Equal(t, 23, component.GetSelectedIndex())
+
+	updated, _ = component.Update(tea.KeyMsg{Type: tea.KeyPgUp})
+	component = updated.(*search.SearchComponent)
+	assert.Equal(t, 15, component.GetSelectedIndex())
+}
+
+func TestSearchComponent_PageNavigationUsesCompactResultCount(t *testing.T) {
+	results := make([]soundcloud.Track, 24)
+	for i := range results {
+		results[i] = soundcloud.Track{ID: int64(i + 1), Title: fmt.Sprintf("Track %d", i+1)}
+	}
+
+	component := search.NewSearchComponent(nil)
+	component.SetSize(80, 10) // Compact layout renders nine result rows.
+	updated, _ := component.Update(search.SearchResultsMsg{Results: results})
+	component = updated.(*search.SearchComponent)
+
+	updated, _ = component.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	component = updated.(*search.SearchComponent)
+	assert.Equal(t, 9, component.GetSelectedIndex())
+
+	updated, _ = component.Update(tea.KeyMsg{Type: tea.KeyPgUp})
+	component = updated.(*search.SearchComponent)
+	assert.Equal(t, 0, component.GetSelectedIndex())
 }
 
 func TestSearchComponent_SelectVisibleResultAtRow(t *testing.T) {

@@ -1,5 +1,70 @@
 # Implementation Plan for Open-Source SoundCloud TUI Client in Go
 
+## Current Work: Distinct Go Executable Name (2026-08-14 EDT)
+
+Goal: install this Go implementation as `sctui-go` so it can coexist with the
+separate Rust `sctui` executable.
+
+Done criteria:
+- [x] `nix build`, `nix run`, and `./build` expose `sctui-go` consistently.
+  Completed 2026-08-14 16:40 EDT.
+- [x] A deterministic package-layout check rejects the old executable name.
+  Completed 2026-08-14 16:40 EDT.
+- [x] Documentation and examples invoke `sctui-go`. Completed 2026-08-14
+  16:40 EDT.
+- [x] `./test` and `./build` pass before commit. Completed 2026-08-14 16:40
+  EDT.
+
+Next small behavior:
+- [x] Add a failing package-layout test for `result/bin/sctui-go`. Completed
+  2026-08-14 16:38 EDT.
+  Curiosity poke: package attribute names may remain `sctui` for compatibility,
+  but the installed executable and `meta.mainProgram` must agree.
+
+## Current Work: Browser-Session Favorite Authorization (2026-08-14 EDT)
+
+Goal: make current-track favorite toggling work through the browser session when
+SoundCloud rejects the public single-track endpoint.
+
+Done criteria:
+- [ ] A failing client fixture reproduces the `GET /tracks/<id>` 403 and proves
+  `f` can still send the correct authenticated favorite mutation.
+- [ ] Player feedback reports the confirmed favorite state without relying on an
+  endpoint the recovered browser session cannot access.
+- [ ] A visible-browser write adapter handles a SoundCloud DataDome challenge,
+  or Peter explicitly decides to leave favorite mutation browser-only.
+- [x] Focused tests, `./test`, and `./build` pass before commit. Completed
+  2026-08-14 16:40 EDT.
+
+Next small behavior:
+- [x] Probe the live browser session and current web bundle. v2 membership IDs
+  and `PUT /users/<id>/track_likes/<track-id>` are correct, but the direct Go
+  request and a disposable headless Firefox both receive a DataDome CAPTCHA
+  challenge. Completed 2026-08-14 15:11 EDT.
+  Curiosity poke: do not infer a favorite state from a failed read or optimistically
+  redraw it after a rejected mutation.
+
+## Current Work: Page Navigation for Track and Library Lists (2026-08-14 EDT)
+
+Goal: make Page Up and Page Down navigate Search results, Playlists, playlist
+tracks, and Favorites by the currently visible list page.
+
+Done criteria:
+- [x] Page Up/Page Down move each list selection by one rendered page and clamp
+  safely at the first and last item. Completed 2026-08-14 15:11 EDT.
+- [x] Keyboard regression tests cover Search, playlist-list, playlist-track, and
+  Favorites paging without relying on terminal timing. Completed 2026-08-14
+  15:11 EDT.
+- [x] Focused tests, `./test`, and `./build` pass before commit. Completed
+  2026-08-14 16:40 EDT.
+
+Next small behavior:
+- [x] Write failing app/component tests that define the page step from each
+  list's current visible-row geometry. Completed 2026-08-14 15:11 EDT.
+  Curiosity poke: Search and library lists calculate their visible windows in
+  different components, so a shared page-step helper must not duplicate render
+  layout inaccurately.
+
 ## Current Work: Search Playback and Track Favoriting (2026-08-14 EDT)
 
 Goal: make Search track double-clicks play the selected result and let `f`

@@ -430,6 +430,13 @@ func TestFavoriteTracksFollowsAllPages(t *testing.T) {
 	if !tracks[0].Favorited || !tracks[1].Favorited {
 		t.Fatalf("paged favorites were not marked favorited: %#v", tracks)
 	}
+	favorited, err := client.TrackFavorited(202)
+	if err != nil {
+		t.Fatalf("TrackFavorited used an unnecessary membership request: %v", err)
+	}
+	if !favorited {
+		t.Fatal("TrackFavorited did not use the loaded Favorites membership")
+	}
 
 	wantRequests := []string{
 		"/me",
@@ -450,20 +457,31 @@ func TestGetV2URLRejectsCrossOriginPage(t *testing.T) {
 	}
 }
 
-func TestToggleTrackFavoriteChecksCurrentStateBeforeMutating(t *testing.T) {
-	favorited := false
+func TestToggleTrackFavoriteUsesWebSessionEndpoints(t *testing.T) {
+	favorited := true
 	var seen []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r.Method+" "+r.URL.RequestURI())
 		switch r.Method + " " + r.URL.RequestURI() {
 		case "GET /tracks/404":
-			fmt.Fprintf(w, `{"user_favorite":%t}`, favorited)
-		case "POST /likes/tracks/404":
+			// The recovered browser token cannot use the public API's track lookup.
+			w.WriteHeader(http.StatusForbidden)
+		case "GET /me/track_likes/ids?limit=200&linked_partitioning=1":
+			fmt.Fprint(w, `{"collection":[],"next_href":"/me/track_likes/ids?limit=200&linked_partitioning=1&cursor=next"}`)
+		case "GET /me/track_likes/ids?limit=200&linked_partitioning=1&cursor=next":
+			if favorited {
+				fmt.Fprint(w, `{"collection":[404]}`)
+				return
+			}
+			fmt.Fprint(w, `{"collection":[]}`)
+		case "GET /me":
+			fmt.Fprint(w, `{"id":9867108}`)
+		case "PUT /users/9867108/track_likes/404":
 			favorited = true
-			w.WriteHeader(http.StatusOK)
-		case "DELETE /likes/tracks/404":
+			w.WriteHeader(http.StatusNoContent)
+		case "DELETE /users/9867108/track_likes/404":
 			favorited = false
-			w.WriteHeader(http.StatusOK)
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.NotFound(w, r)
 		}
@@ -471,34 +489,64 @@ func TestToggleTrackFavoriteChecksCurrentStateBeforeMutating(t *testing.T) {
 	defer server.Close()
 
 	client := &Client{
-		httpClient: server.Client(),
-		authed:     true,
-		apiBaseURL: server.URL,
+		httpClient:   server.Client(),
+		authed:       true,
+		apiV2BaseURL: server.URL,
 	}
 
 	liked, err := client.ToggleTrackFavorite(404)
 	if err != nil {
 		t.Fatalf("first ToggleTrackFavorite returned error: %v", err)
 	}
-	if !liked {
-		t.Fatal("first toggle should like the track")
+	if liked {
+		t.Fatal("first toggle should unlike the track")
 	}
 
 	liked, err = client.ToggleTrackFavorite(404)
 	if err != nil {
 		t.Fatalf("second ToggleTrackFavorite returned error: %v", err)
 	}
-	if liked {
-		t.Fatal("second toggle should unlike the track")
+	if !liked {
+		t.Fatal("second toggle should like the track")
 	}
 
 	wantRequests := []string{
-		"GET /tracks/404",
-		"POST /likes/tracks/404",
-		"GET /tracks/404",
-		"DELETE /likes/tracks/404",
+		"GET /me/track_likes/ids?limit=200&linked_partitioning=1",
+		"GET /me/track_likes/ids?limit=200&linked_partitioning=1&cursor=next",
+		"GET /me",
+		"DELETE /users/9867108/track_likes/404",
+		"GET /me",
+		"PUT /users/9867108/track_likes/404",
 	}
 	if !reflect.DeepEqual(seen, wantRequests) {
 		t.Fatalf("unexpected requests:\n got: %#v\nwant: %#v", seen, wantRequests)
+	}
+}
+
+func TestToggleTrackFavoriteReportsBrowserCaptcha(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.RequestURI() {
+		case "GET /me/track_likes/ids?limit=200&linked_partitioning=1":
+			fmt.Fprint(w, `{"collection":[]}`)
+		case "GET /me":
+			fmt.Fprint(w, `{"id":9867108}`)
+		case "PUT /users/9867108/track_likes/404":
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"url":"https://geo.captcha-delivery.com/captcha/?cid=fixture"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client := &Client{
+		httpClient:   server.Client(),
+		authed:       true,
+		apiV2BaseURL: server.URL,
+	}
+
+	_, err := client.ToggleTrackFavorite(404)
+	if err == nil || !strings.Contains(err.Error(), "requires a browser CAPTCHA") {
+		t.Fatalf("ToggleTrackFavorite error = %v, want browser CAPTCHA guidance", err)
 	}
 }
