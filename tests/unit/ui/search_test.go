@@ -139,6 +139,47 @@ func TestSearchComponent_ResultNavigation(t *testing.T) {
 	assert.Equal(t, 1, component.GetSelectedIndex())
 }
 
+func TestSearchComponent_SelectVisibleResultAtRow(t *testing.T) {
+	results := []soundcloud.Track{
+		{ID: 1, Title: "Track 1"},
+		{ID: 2, Title: "Track 2"},
+	}
+
+	tests := []struct {
+		name             string
+		height           int
+		resultRow        int
+		outsideResultRow int
+	}{
+		{
+			name:             "regular layout",
+			height:           24,
+			resultRow:        5,
+			outsideResultRow: 3,
+		},
+		{
+			name:             "compact layout",
+			height:           10,
+			resultRow:        2,
+			outsideResultRow: 0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			component := search.NewSearchComponent(nil)
+			component.SetSize(80, tt.height)
+			updated, _ := component.Update(search.SearchResultsMsg{Results: results})
+			component = updated.(*search.SearchComponent)
+
+			assert.False(t, component.SelectVisibleResultAtRow(tt.outsideResultRow))
+			assert.Equal(t, 0, component.GetSelectedIndex())
+			assert.True(t, component.SelectVisibleResultAtRow(tt.resultRow))
+			assert.Equal(t, 1, component.GetSelectedIndex())
+		})
+	}
+}
+
 func TestSearchComponent_TrackSelection(t *testing.T) {
 	component := search.NewSearchComponent(nil)
 

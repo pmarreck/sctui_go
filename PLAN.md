@@ -1,5 +1,27 @@
 # Implementation Plan for Open-Source SoundCloud TUI Client in Go
 
+## Current Work: Search Result Mouse Selection (2026-08-14 EDT)
+
+Goal: let a left click on a visible Search result select that result, matching
+the existing keyboard and mouse-wheel selection semantics.
+
+Done criteria:
+- [x] A deterministic app-level mouse-click regression test proves that clicking
+  a visible non-selected search result changes the selected row without starting
+  playback. Completed 2026-08-14 13:55 EDT.
+- [x] Search-view mouse routing delegates the click to the established result
+  selection model and rejects rows outside the visible result list. The Search
+  component shares its rendered-window calculation with hit testing. Completed
+  2026-08-14 13:55 EDT.
+- [x] Focused tests, `./test`, and `./build` pass before commit. Completed
+  2026-08-14 13:55 EDT.
+
+Next small behavior:
+- [x] Add a failing search-result click test against `App.Update`.
+  Curiosity poke: visible Search rows use component-local geometry, so the
+  component owns hit testing rather than App duplicating render offsets.
+  Completed 2026-08-14 13:55 EDT.
+
 ## Deferred TBD: Reusable TUI Text Input (2026-07-24 EDT)
 
 Goal: replace Search's hand-rolled query editing with a deterministic reusable

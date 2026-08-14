@@ -311,6 +311,52 @@ func (s *SearchComponent) compactResultWindow() (int, int) {
 	return start, end
 }
 
+// visibleResultWindow returns the result indices currently rendered in the
+// regular layout so selection and pointer hit testing follow the same window.
+func (s *SearchComponent) visibleResultWindow() (int, int) {
+	visibleStart := 0
+	visibleEnd := len(s.results)
+	maxVisible := s.height - 8 // Reserve space for header, input, and help.
+
+	if len(s.results) > maxVisible {
+		if s.selectedIndex >= maxVisible/2 {
+			visibleStart = s.selectedIndex - maxVisible/2
+			visibleEnd = visibleStart + maxVisible
+			if visibleEnd > len(s.results) {
+				visibleEnd = len(s.results)
+				visibleStart = visibleEnd - maxVisible
+			}
+		} else {
+			visibleEnd = maxVisible
+		}
+	}
+
+	return visibleStart, visibleEnd
+}
+
+// SelectVisibleResultAtRow selects the rendered result at a component-local
+// row. It rejects clicks on headers, borders, help text, and non-result states.
+func (s *SearchComponent) SelectVisibleResultAtRow(row int) bool {
+	if s.state != StateResults {
+		return false
+	}
+
+	firstResultRow := 4 // Rounded border, top padding, header, then spacer.
+	start, end := s.visibleResultWindow()
+	if s.usesCompactLayout() {
+		firstResultRow = 1 // Compact layout has only the results heading.
+		start, end = s.compactResultWindow()
+	}
+
+	index := start + row - firstResultRow
+	if index < start || index >= end {
+		return false
+	}
+
+	s.selectedIndex = index
+	return true
+}
+
 // renderInputView renders the input view
 func (s *SearchComponent) renderInputView() string {
 	// Search box
@@ -361,22 +407,8 @@ func (s *SearchComponent) renderResultsView() string {
 
 	// Results list
 	var resultItems []string
-	visibleStart := 0
-	visibleEnd := len(s.results)
-	maxVisible := s.height - 8 // Reserve space for header, input, and help
-
-	if len(s.results) > maxVisible {
-		if s.selectedIndex >= maxVisible/2 {
-			visibleStart = s.selectedIndex - maxVisible/2
-			visibleEnd = visibleStart + maxVisible
-			if visibleEnd > len(s.results) {
-				visibleEnd = len(s.results)
-				visibleStart = visibleEnd - maxVisible
-			}
-		} else {
-			visibleEnd = maxVisible
-		}
-	}
+	visibleStart, visibleEnd := s.visibleResultWindow()
+	maxVisible := s.height - 8 // Reserve space for header, input, and help.
 
 	for i := visibleStart; i < visibleEnd; i++ {
 		track := s.results[i]

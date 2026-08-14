@@ -2,6 +2,7 @@ package ui_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -703,6 +704,46 @@ func TestApp_MouseClicksTabsAndDoubleClicksLibraryItems(t *testing.T) {
 	application = updated.(*app.App)
 	require.NotNil(t, cmd)
 	assert.Equal(t, "Second", application.GetCurrentTrack().Title)
+}
+
+func TestApp_MouseClickSelectsSearchResult(t *testing.T) {
+	application := app.NewAppWithDependencies(
+		&MockSoundCloudClient{
+			SearchFunc: func(string) ([]soundcloud.Track, error) {
+				return []soundcloud.Track{
+					{ID: 1, Title: "First Result", User: soundcloud.User{Username: "Artist"}},
+					{ID: 2, Title: "Second Result", User: soundcloud.User{Username: "Artist"}},
+				}, nil
+			},
+		},
+		&MockAudioPlayer{},
+		&MockStreamExtractor{},
+	)
+
+	updated, _ := application.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	application = updated.(*app.App)
+	updated, _ = application.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("results")})
+	application = updated.(*app.App)
+	updated, searchCmd := application.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	application = updated.(*app.App)
+	require.NotNil(t, searchCmd)
+	updated, _ = application.Update(searchCmd())
+	application = updated.(*app.App)
+
+	secondResultRow := -1
+	for row, line := range strings.Split(application.View(), "\n") {
+		if strings.Contains(line, "Second Result") {
+			secondResultRow = row
+			break
+		}
+	}
+	require.GreaterOrEqual(t, secondResultRow, 0)
+
+	updated, _ = application.Update(mousePress(4, secondResultRow))
+	application = updated.(*app.App)
+
+	assert.Contains(t, application.View(), "▶ Second Result")
+	assert.Nil(t, application.GetCurrentTrack())
 }
 
 func TestApp_MouseMotionHighlightsTabWithoutSelectingIt(t *testing.T) {

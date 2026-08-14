@@ -1044,6 +1044,9 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 
 	switch a.currentView {
+	case ViewSearch:
+		contentRow := msg.Y - lipgloss.Height(a.renderHeader())
+		a.searchComponent.SelectVisibleResultAtRow(contentRow)
 	case ViewPlaylists:
 		if a.playlistsMode == playlistModeList {
 			if index, ok := a.libraryItemAt(msg.Y, len(a.playlists), a.playlistSelectedIndex); ok {
