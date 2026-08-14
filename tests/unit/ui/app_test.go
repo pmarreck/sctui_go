@@ -746,6 +746,272 @@ func TestApp_MouseClickSelectsSearchResult(t *testing.T) {
 	assert.Nil(t, application.GetCurrentTrack())
 }
 
+func TestApp_MouseDoubleClickPlaysSearchResult(t *testing.T) {
+	now := time.Date(2026, time.August, 14, 14, 10, 0, 0, time.UTC)
+	application := app.NewAppWithDependenciesAndClock(
+		&MockSoundCloudClient{
+			SearchFunc: func(string) ([]soundcloud.Track, error) {
+				return []soundcloud.Track{
+					{ID: 1, Title: "First Result", User: soundcloud.User{Username: "Artist"}},
+					{ID: 2, Title: "Second Result", User: soundcloud.User{Username: "Artist"}},
+				}, nil
+			},
+		},
+		&MockAudioPlayer{},
+		&MockStreamExtractor{},
+		func() time.Time { return now },
+	)
+
+	updated, _ := application.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	application = updated.(*app.App)
+	updated, _ = application.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("results")})
+	application = updated.(*app.App)
+	updated, searchCmd := application.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	application = updated.(*app.App)
+	require.NotNil(t, searchCmd)
+	updated, _ = application.Update(searchCmd())
+	application = updated.(*app.App)
+
+	secondResultRow := -1
+	for row, line := range strings.Split(application.View(), "\n") {
+		if strings.Contains(line, "Second Result") {
+			secondResultRow = row
+			break
+		}
+	}
+	require.GreaterOrEqual(t, secondResultRow, 0)
+
+	updated, _ = application.Update(mousePress(4, secondResultRow))
+	application = updated.(*app.App)
+	assert.Nil(t, application.GetCurrentTrack())
+
+	now = now.Add(100 * time.Millisecond)
+	updated, playCmd := application.Update(mousePress(4, secondResultRow))
+	application = updated.(*app.App)
+
+	require.NotNil(t, playCmd)
+	require.NotNil(t, application.GetCurrentTrack())
+	assert.Equal(t, "Second Result", application.GetCurrentTrack().Title)
+}
+
+func TestApp_FavoriteKeyTogglesCurrentTrack(t *testing.T) {
+	var toggleCalls []int64
+	favorited := false
+	application := app.NewAppWithDependencies(
+		&MockSoundCloudClient{
+			ToggleFavoriteFunc: func(trackID int64) (bool, error) {
+				toggleCalls = append(toggleCalls, trackID)
+				favorited = !favorited
+				return favorited, nil
+			},
+		},
+		&MockAudioPlayer{},
+		&MockStreamExtractor{},
+	)
+	application.SetCurrentView(app.ViewPlayer)
+	application.PlayerComponent().SetCurrentTrack(&soundcloud.Track{
+		ID:    42,
+		Title: "Favorite Fixture",
+		User:  soundcloud.User{Username: "Artist"},
+	})
+	application.PlayerComponent().SetState(player.StatePlaying)
+
+	updated, favoriteCmd := application.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	application = updated.(*app.App)
+	require.NotNil(t, favoriteCmd)
+	updated, _ = application.Update(favoriteCmd())
+	application = updated.(*app.App)
+
+	assert.Equal(t, []int64{42}, toggleCalls)
+	assert.Contains(t, application.View(), "❤️ Favorited")
+	assert.Contains(t, application.View(), "f: Favorite")
+
+	updated, favoriteCmd = application.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	application = updated.(*app.App)
+	require.NotNil(t, favoriteCmd)
+	updated, _ = application.Update(favoriteCmd())
+	application = updated.(*app.App)
+
+	assert.Equal(t, []int64{42, 42}, toggleCalls)
+	assert.NotContains(t, application.View(), "❤️ Favorited")
+}
+
+func TestApp_FavoriteKeyPreservesStateOnFailure(t *testing.T) {
+	application := app.NewAppWithDependencies(
+		&MockSoundCloudClient{
+			ToggleFavoriteFunc: func(int64) (bool, error) {
+				return false, assert.AnError
+			},
+		},
+		&MockAudioPlayer{},
+		&MockStreamExtractor{},
+	)
+	application.SetCurrentView(app.ViewPlayer)
+	application.PlayerComponent().SetCurrentTrack(&soundcloud.Track{
+		ID:    7,
+		Title: "Failure Fixture",
+		User:  soundcloud.User{Username: "Artist"},
+	})
+	application.PlayerComponent().SetState(player.StatePlaying)
+
+	updated, favoriteCmd := application.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	application = updated.(*app.App)
+	require.NotNil(t, favoriteCmd)
+	updated, _ = application.Update(favoriteCmd())
+	application = updated.(*app.App)
+
+	assert.NotContains(t, application.View(), "❤️ Favorited")
+	assert.Contains(t, application.View(), "Could not update favorite")
+}
+
+func TestApp_PlaybackStartedLoadsFavoriteStatus(t *testing.T) {
+	application := app.NewAppWithDependencies(
+		&MockSoundCloudClient{
+			FavoriteStatusFunc: func(trackID int64) (bool, error) {
+				assert.Equal(t, int64(7), trackID)
+				return true, nil
+			},
+		},
+		&MockAudioPlayer{},
+		&MockStreamExtractor{},
+	)
+	track := &soundcloud.Track{ID: 7, Title: "Existing Favorite", User: soundcloud.User{Username: "Artist"}}
+	application.PlayerComponent().SetCurrentTrack(track)
+	application.PlayerComponent().SetState(player.StatePlaying)
+
+	updated, statusCmd := application.Update(player.PlaybackStartedMsg{Track: track})
+	application = updated.(*app.App)
+	require.NotNil(t, statusCmd)
+	updated, _ = application.Update(statusCmd())
+	application = updated.(*app.App)
+
+	assert.Equal(t, app.ViewPlayer, application.GetCurrentView())
+	assert.Contains(t, application.View(), "❤️ Favorited")
+}
+
+func TestApp_FavoriteToggleWinsOverStalePlaybackStatus(t *testing.T) {
+	application := app.NewAppWithDependencies(
+		&MockSoundCloudClient{
+			FavoriteStatusFunc: func(int64) (bool, error) {
+				return false, nil
+			},
+			ToggleFavoriteFunc: func(int64) (bool, error) {
+				return true, nil
+			},
+		},
+		&MockAudioPlayer{},
+		&MockStreamExtractor{},
+	)
+	track := &soundcloud.Track{ID: 7, Title: "Race Fixture", User: soundcloud.User{Username: "Artist"}}
+	application.PlayerComponent().SetCurrentTrack(track)
+	application.PlayerComponent().SetState(player.StatePlaying)
+
+	updated, statusCmd := application.Update(player.PlaybackStartedMsg{Track: track})
+	application = updated.(*app.App)
+	require.NotNil(t, statusCmd)
+	updated, favoriteCmd := application.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	application = updated.(*app.App)
+	require.NotNil(t, favoriteCmd)
+	updated, _ = application.Update(favoriteCmd())
+	application = updated.(*app.App)
+	assert.Contains(t, application.View(), "❤️ Favorited")
+
+	updated, _ = application.Update(statusCmd())
+	application = updated.(*app.App)
+
+	assert.Contains(t, application.View(), "❤️ Favorited")
+}
+
+func TestApp_SearchInputFDoesNotToggleFavorite(t *testing.T) {
+	toggleCalls := 0
+	application := app.NewAppWithDependencies(
+		&MockSoundCloudClient{
+			ToggleFavoriteFunc: func(int64) (bool, error) {
+				toggleCalls++
+				return true, nil
+			},
+		},
+		&MockAudioPlayer{},
+		&MockStreamExtractor{},
+	)
+	application.PlayerComponent().SetCurrentTrack(&soundcloud.Track{ID: 7, Title: "Track"})
+
+	updated, cmd := application.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	application = updated.(*app.App)
+
+	assert.Nil(t, cmd)
+	assert.Equal(t, 0, toggleCalls)
+	assert.Contains(t, application.View(), "f█")
+}
+
+func TestApp_FavoriteRefreshDebouncesLoadedFavorites(t *testing.T) {
+	loads := 0
+	var delayed []tea.Cmd
+	delay := func(duration time.Duration, send func(time.Time) tea.Msg) tea.Cmd {
+		assert.Equal(t, 5*time.Second, duration)
+		cmd := func() tea.Msg {
+			return send(time.Date(2026, time.August, 14, 14, 20, 0, 0, time.UTC))
+		}
+		delayed = append(delayed, cmd)
+		return cmd
+	}
+
+	favorited := false
+	application := app.NewAppWithDependenciesAndClockAndDelay(
+		&MockSoundCloudClient{
+			FavoritesFunc: func() ([]soundcloud.Track, error) {
+				loads++
+				return []soundcloud.Track{{ID: 7, Title: "Favorite Fixture"}}, nil
+			},
+			ToggleFavoriteFunc: func(int64) (bool, error) {
+				favorited = !favorited
+				return favorited, nil
+			},
+		},
+		&MockAudioPlayer{},
+		&MockStreamExtractor{},
+		func() time.Time { return time.Date(2026, time.August, 14, 14, 20, 0, 0, time.UTC) },
+		delay,
+	)
+
+	updated, loadCmd := application.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	application = updated.(*app.App)
+	require.NotNil(t, loadCmd)
+	updated, _ = application.Update(loadCmd())
+	application = updated.(*app.App)
+	require.Equal(t, 1, loads)
+
+	application.PlayerComponent().SetCurrentTrack(&soundcloud.Track{ID: 7, Title: "Favorite Fixture"})
+	application.PlayerComponent().SetState(player.StatePlaying)
+
+	updated, favoriteCmd := application.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	application = updated.(*app.App)
+	require.NotNil(t, favoriteCmd)
+	updated, firstRefreshCmd := application.Update(favoriteCmd())
+	application = updated.(*app.App)
+	require.NotNil(t, firstRefreshCmd)
+
+	updated, favoriteCmd = application.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	application = updated.(*app.App)
+	require.NotNil(t, favoriteCmd)
+	updated, latestRefreshCmd := application.Update(favoriteCmd())
+	application = updated.(*app.App)
+	require.NotNil(t, latestRefreshCmd)
+	require.Len(t, delayed, 2)
+
+	updated, staleLoadCmd := application.Update(firstRefreshCmd())
+	application = updated.(*app.App)
+	assert.Nil(t, staleLoadCmd)
+
+	updated, finalLoadCmd := application.Update(latestRefreshCmd())
+	application = updated.(*app.App)
+	require.NotNil(t, finalLoadCmd)
+	updated, _ = application.Update(finalLoadCmd())
+	application = updated.(*app.App)
+
+	assert.Equal(t, 2, loads)
+}
+
 func TestApp_MouseMotionHighlightsTabWithoutSelectingIt(t *testing.T) {
 	colorProfile := lipgloss.ColorProfile()
 	lipgloss.SetColorProfile(termenv.TrueColor)

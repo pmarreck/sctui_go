@@ -1,5 +1,46 @@
 # Implementation Plan for Open-Source SoundCloud TUI Client in Go
 
+## Current Work: Search Playback and Track Favoriting (2026-08-14 EDT)
+
+Goal: make Search track double-clicks play the selected result and let `f`
+toggle the current track's favorite state with clear playback feedback.
+
+Done criteria:
+- [x] Favorites pagination loads Peter's complete liked-track library beyond the
+  current first-page cap while keeping the TUI responsive and avoiding redundant
+  SoundCloud requests.
+  Curiosity poke: preserve a deterministic, tested ordering and make partial
+  paging failure visible instead of silently presenting an incomplete library.
+  Completed 2026-08-14 14:25 EDT.
+- [x] Double-clicking a Search result starts that result and follows existing
+  playback error behavior. Completed 2026-08-14 14:18 EDT.
+- [x] Pressing `f` while a track is loaded toggles its server-side favorite
+  state, updates its Player-view status, and reports errors without falsely
+  changing the displayed state. Completed 2026-08-14 14:18 EDT.
+- [x] The Player view renders `❤️ Favorited` in bright red when the current
+  track is favorited, and the footer compactly documents `f`. Completed
+  2026-08-14 14:18 EDT.
+- [x] A successful favorite mutation schedules exactly one Favorites reload
+  five seconds later when that list is already loaded; further mutations during
+  the window coalesce into one later reload. Completed 2026-08-14 14:18 EDT.
+- [x] Focused tests, `./test`, and `./build` pass before commit. Completed
+  2026-08-14 14:25 EDT.
+
+Next small behavior:
+- [x] Add a failing two-page Favorites fixture that proves `next_href` is
+  followed and page ordering is preserved. Completed 2026-08-14 14:25 EDT.
+  Curiosity poke: pagination URLs are server-provided, so reject a continuation
+  that does not stay on the configured SoundCloud API host.
+- [x] Identify the authenticated SoundCloud favorite mutation API and inject it
+  through `SoundCloudClient` for deterministic app-level tests.
+  Curiosity poke: favoriting can fail after local playback starts, so only a
+  successful server response may change Player state. Completed 2026-08-14
+  14:18 EDT.
+- [x] Model Favorites refresh debouncing with an injected clock and a generation
+  token rather than test sleeps.
+  Curiosity poke: an in-flight favorites load must not permit a stale debounce
+  message to start a duplicate request. Completed 2026-08-14 14:18 EDT.
+
 ## Current Work: Search Result Mouse Selection (2026-08-14 EDT)
 
 Goal: let a left click on a visible Search result select that result, matching

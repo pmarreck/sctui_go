@@ -374,12 +374,131 @@ func TestFavoriteTracksParsesLikedTracks(t *testing.T) {
 		t.Fatalf("favorite tracks mismatch:\n got: %#v\nwant: %#v", gotTitles, wantTitles)
 	}
 
-	if tracks[0].Artist() != "likedartist" || tracks[1].Duration != 205000 {
+	if tracks[0].Artist() != "likedartist" || tracks[1].Duration != 205000 || !tracks[0].Favorited || !tracks[1].Favorited {
 		t.Fatalf("favorite track metadata missing: %#v", tracks)
 	}
 
 	wantRequests := []string{"/me", "/users/9867108/track_likes?limit=200&linked_partitioning=1"}
 	if !reflect.DeepEqual(seen, wantRequests) {
 		t.Fatalf("unexpected API requests:\n got: %#v\nwant: %#v", seen, wantRequests)
+	}
+}
+
+func TestFavoriteTracksFollowsAllPages(t *testing.T) {
+	var seen []string
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+
+		switch r.URL.RequestURI() {
+		case "/me":
+			fmt.Fprint(w, `{"id": 9867108}`)
+		case "/users/9867108/track_likes?limit=200&linked_partitioning=1":
+			fmt.Fprintf(w, `{
+				"collection": [{"track": {"id": 101, "title": "First page", "user": {"username": "artist"}}}],
+				"next_href": %q
+			}`, server.URL+"/users/9867108/track_likes?limit=200&linked_partitioning=1&cursor=next")
+		case "/users/9867108/track_likes?limit=200&linked_partitioning=1&cursor=next":
+			fmt.Fprint(w, `{
+				"collection": [{"track": {"id": 202, "title": "Second page", "user": {"username": "artist"}}}]
+			}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client := &Client{
+		httpClient:   server.Client(),
+		authed:       true,
+		apiV2BaseURL: server.URL,
+	}
+
+	tracks, err := client.FavoriteTracks()
+	if err != nil {
+		t.Fatalf("FavoriteTracks returned error: %v", err)
+	}
+
+	gotTitles := make([]string, 0, len(tracks))
+	for _, track := range tracks {
+		gotTitles = append(gotTitles, track.Title)
+	}
+	if want := []string{"First page", "Second page"}; !reflect.DeepEqual(gotTitles, want) {
+		t.Fatalf("favorite page ordering mismatch:\n got: %#v\nwant: %#v", gotTitles, want)
+	}
+	if !tracks[0].Favorited || !tracks[1].Favorited {
+		t.Fatalf("paged favorites were not marked favorited: %#v", tracks)
+	}
+
+	wantRequests := []string{
+		"/me",
+		"/users/9867108/track_likes?limit=200&linked_partitioning=1",
+		"/users/9867108/track_likes?limit=200&linked_partitioning=1&cursor=next",
+	}
+	if !reflect.DeepEqual(seen, wantRequests) {
+		t.Fatalf("unexpected API requests:\n got: %#v\nwant: %#v", seen, wantRequests)
+	}
+}
+
+func TestGetV2URLRejectsCrossOriginPage(t *testing.T) {
+	client := &Client{apiV2BaseURL: "https://api-v2.soundcloud.com"}
+
+	err := client.getV2URL("https://example.invalid/track_likes?cursor=next", &struct{}{})
+	if err == nil || !strings.Contains(err.Error(), "outside configured host") {
+		t.Fatalf("cross-origin page error = %v, want configured-host rejection", err)
+	}
+}
+
+func TestToggleTrackFavoriteChecksCurrentStateBeforeMutating(t *testing.T) {
+	favorited := false
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.URL.RequestURI())
+		switch r.Method + " " + r.URL.RequestURI() {
+		case "GET /tracks/404":
+			fmt.Fprintf(w, `{"user_favorite":%t}`, favorited)
+		case "POST /likes/tracks/404":
+			favorited = true
+			w.WriteHeader(http.StatusOK)
+		case "DELETE /likes/tracks/404":
+			favorited = false
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client := &Client{
+		httpClient: server.Client(),
+		authed:     true,
+		apiBaseURL: server.URL,
+	}
+
+	liked, err := client.ToggleTrackFavorite(404)
+	if err != nil {
+		t.Fatalf("first ToggleTrackFavorite returned error: %v", err)
+	}
+	if !liked {
+		t.Fatal("first toggle should like the track")
+	}
+
+	liked, err = client.ToggleTrackFavorite(404)
+	if err != nil {
+		t.Fatalf("second ToggleTrackFavorite returned error: %v", err)
+	}
+	if liked {
+		t.Fatal("second toggle should unlike the track")
+	}
+
+	wantRequests := []string{
+		"GET /tracks/404",
+		"POST /likes/tracks/404",
+		"GET /tracks/404",
+		"DELETE /likes/tracks/404",
+	}
+	if !reflect.DeepEqual(seen, wantRequests) {
+		t.Fatalf("unexpected requests:\n got: %#v\nwant: %#v", seen, wantRequests)
 	}
 }

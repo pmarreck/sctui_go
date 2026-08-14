@@ -13,10 +13,14 @@ personal SoundCloud client with reproducible builds and resilient playback.
 
 - **Personal-account library**: silently reuses a logged-in Firefox SoundCloud
   session, exposes identity and playlist CLI commands, and adds in-TUI
-  Playlists and Favorites tabs. Playlist hydration handles large collections.
-- **Library workflow**: keyboard and mouse selection, double-click open/play,
-  wheel navigation, fixed TUI chrome for long lists, and `F5` refreshes without
-  leaving the current view.
+  Playlists and Favorites tabs. Playlist hydration and Favorites pagination
+  handle large collections.
+- **Library workflow**: keyboard and mouse selection, double-click play from
+  Search or a track list, playlist opening, wheel navigation, fixed TUI chrome
+  for long lists, and `F5` refreshes without leaving the current view.
+- **Favorite control**: `f` toggles the playing track's SoundCloud favorite
+  state. Player shows `❤️ Favorited`; loaded Favorites refresh five seconds
+  after the most recent successful toggle.
 - **Modern stream playback**: direct transcoding resolution, signed private
   streams, ffmpeg AAC/HLS decoding into seekable PCM, and a buffered fallback
   for progressive media. DRM-only streams fail with a useful explanation.
@@ -68,12 +72,12 @@ This application uses SoundCloud's undocumented internal API through a reverse-e
 
 🎵 **TUI Navigation:**
 - **Tab/Shift+Tab**: Switch between Search/Player/Playlists/Favorites views
-- **Search View**: Enter to search, ↑↓ to navigate, Enter to select
-- **Player View**: Space (play/pause), ←→ (seek 10s), Shift+←→ (previous/next track for playlists and Favorites), +/- (volume)
+- **Search View**: Enter to search, ↑↓ to navigate, Enter to select, click to select, double-click to play
+- **Player View**: Space (play/pause), ←→ (seek 10s), Shift+←→ (previous/next track for playlists and Favorites), +/- (volume), f (toggle favorite)
 - **Playlists View**: ↑↓ to navigate, →/Enter to open a playlist or play a track, ←/Esc to go back
 - **Favorites View**: ↑↓ to navigate liked tracks, Enter to play
 - **F5**: Refresh personal playlists, Favorites, and an opened playlist's tracks
-- **Global Controls**: Audio controls work from any view
+- **Global Controls**: Audio controls and `f` favorite toggling work from any view outside Search text entry
 
 🚧 **Coming Soon:**
 - Explicit queue management
@@ -139,6 +143,7 @@ Launches the full interactive Terminal UI with audio playback capabilities.
 - **Search View**: 
   - Type to search, Enter to execute
   - ↑↓ to navigate results, Enter to play
+  - Click to select a result, double-click to play it
 - **Playlists View**:
   - ↑↓ to navigate playlists or playlist tracks
   - →/Enter to open a playlist or play the selected track
@@ -151,6 +156,7 @@ Launches the full interactive Terminal UI with audio playback capabilities.
   - **←→**: Seek backward/forward (10 seconds)
   - **Shift+←→**: Move to the previous/next track while playing a playlist or Favorites collection
   - **+/-**: Volume up/down
+  - **f**: Toggle the current track's favorite state; Favorites reload five seconds after the latest successful toggle when already loaded
 - **Mouse**:
   - Click a tab to select it
   - Click a playlist or track to select it

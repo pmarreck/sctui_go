@@ -15,6 +15,7 @@ import (
 	"soundcloud-tui/internal/session"
 )
 
+const apiV1 = "https://api.soundcloud.com"
 const apiV2 = "https://api-v2.soundcloud.com"
 const trackHydrationBatchSize = 50
 
@@ -24,12 +25,13 @@ type Client struct {
 	httpClient   *http.Client
 	authed       bool
 	authSource   string
+	apiBaseURL   string
 	apiV2BaseURL string
 	clientID     string
 }
 
 // authTransport injects the web-session OAuth token on every request so the
-// SoundCloud v2 API treats us as the signed-in user.
+// SoundCloud API treats us as the signed-in user.
 type authTransport struct {
 	token string
 	base  http.RoundTripper
@@ -53,6 +55,7 @@ type Track struct {
 	SecretToken         string `json:"secret_token"`
 	PlaylistID          int64
 	PlaylistSecretToken string
+	Favorited           bool `json:"user_favorite"`
 	User                User `json:"user"`
 }
 
@@ -302,11 +305,30 @@ func (c *Client) GetTrackInfoWithOptions(options soundcloudapi.GetTrackInfoOptio
 // getV2 performs an authenticated GET against the SoundCloud v2 API and decodes
 // the JSON body into v.
 func (c *Client) getV2(path string, v any) error {
+	return c.getV2URL(path, v)
+}
+
+// getV2URL follows a same-origin v2 URL. SoundCloud pagination returns an
+// absolute next_href, which must not be allowed to redirect session credentials.
+func (c *Client) getV2URL(path string, v any) error {
 	baseURL := c.apiV2BaseURL
 	if baseURL == "" {
 		baseURL = apiV2
 	}
-	resp, err := c.httpClient.Get(baseURL + path)
+	base, err := url.Parse(baseURL)
+	if err != nil {
+		return fmt.Errorf("parse api-v2 base URL: %w", err)
+	}
+	reference, err := url.Parse(path)
+	if err != nil {
+		return fmt.Errorf("parse api-v2 URL %q: %w", path, err)
+	}
+	requestURL := base.ResolveReference(reference)
+	if requestURL.Scheme != base.Scheme || requestURL.Host != base.Host {
+		return fmt.Errorf("api-v2 URL %q is outside configured host", path)
+	}
+
+	resp, err := c.httpClient.Get(requestURL.String())
 	if err != nil {
 		return fmt.Errorf("request %s: %w", path, err)
 	}
@@ -315,6 +337,78 @@ func (c *Client) getV2(path string, v any) error {
 		return fmt.Errorf("api-v2 %s: HTTP %d", path, resp.StatusCode)
 	}
 	return json.NewDecoder(resp.Body).Decode(v)
+}
+
+// TrackFavorited reads the authenticated user's favorite state from the
+// canonical track response, which includes user_favorite for single tracks.
+func (c *Client) TrackFavorited(trackID int64) (bool, error) {
+	if !c.authed {
+		return false, fmt.Errorf("not signed in (no browser session found)")
+	}
+	var response struct {
+		UserFavorite bool `json:"user_favorite"`
+	}
+	if err := c.getAPI(fmt.Sprintf("/tracks/%d", trackID), &response); err != nil {
+		return false, err
+	}
+	return response.UserFavorite, nil
+}
+
+// ToggleTrackFavorite reads the server state before changing it so callers can
+// safely bind a single toggle key even when local track metadata is incomplete.
+func (c *Client) ToggleTrackFavorite(trackID int64) (bool, error) {
+	favorited, err := c.TrackFavorited(trackID)
+	if err != nil {
+		return false, err
+	}
+	next := !favorited
+	if err := c.setTrackFavorite(trackID, next); err != nil {
+		return favorited, err
+	}
+	return next, nil
+}
+
+func (c *Client) apiBase() string {
+	if c.apiBaseURL != "" {
+		return c.apiBaseURL
+	}
+	return apiV1
+}
+
+func (c *Client) getAPI(path string, v any) error {
+	resp, err := c.httpClient.Get(c.apiBase() + path)
+	if err != nil {
+		return fmt.Errorf("request %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("api %s: HTTP %d", path, resp.StatusCode)
+	}
+	return json.NewDecoder(resp.Body).Decode(v)
+}
+
+func (c *Client) setTrackFavorite(trackID int64, favorited bool) error {
+	method := http.MethodPost
+	if !favorited {
+		method = http.MethodDelete
+	}
+	path := fmt.Sprintf("/likes/tracks/%d", trackID)
+	req, err := http.NewRequest(method, c.apiBase()+path, nil)
+	if err != nil {
+		return fmt.Errorf("create favorite request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("request %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return fmt.Errorf("api %s: HTTP %d: %s", path, resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return nil
 }
 
 // Me represents the authenticated SoundCloud user.
@@ -427,6 +521,7 @@ type v2Track struct {
 	StreamURL    string `json:"stream_url"`
 	PermalinkURL string `json:"permalink_url"`
 	SecretToken  string `json:"secret_token"`
+	UserFavorite bool   `json:"user_favorite"`
 	User         User   `json:"user"`
 }
 
@@ -440,6 +535,7 @@ func (t v2Track) toTrack() Track {
 		StreamURL:    t.StreamURL,
 		PermalinkURL: t.PermalinkURL,
 		SecretToken:  t.SecretToken,
+		Favorited:    t.UserFavorite,
 		User:         t.User,
 	}
 }
@@ -545,21 +641,35 @@ func (c *Client) FavoriteTracks() ([]Track, error) {
 		return nil, fmt.Errorf("signed-in user response had no ID")
 	}
 
-	var resp struct {
+	type likedTracksPage struct {
 		Collection []struct {
 			Track *v2Track `json:"track"`
 		} `json:"collection"`
-	}
-	if err := c.getV2(fmt.Sprintf("/users/%d/track_likes?limit=200&linked_partitioning=1", me.ID), &resp); err != nil {
-		return nil, err
+		NextHref string `json:"next_href"`
 	}
 
-	out := make([]Track, 0, len(resp.Collection))
-	for _, it := range resp.Collection {
-		if it.Track == nil {
-			continue
+	out := []Track{}
+	nextHref := fmt.Sprintf("/users/%d/track_likes?limit=200&linked_partitioning=1", me.ID)
+	seenPages := map[string]struct{}{}
+	for nextHref != "" {
+		if _, seen := seenPages[nextHref]; seen {
+			return nil, fmt.Errorf("api-v2 track-likes pagination repeated %q", nextHref)
 		}
-		out = append(out, it.Track.toTrack())
+		seenPages[nextHref] = struct{}{}
+
+		var page likedTracksPage
+		if err := c.getV2URL(nextHref, &page); err != nil {
+			return nil, err
+		}
+		for _, it := range page.Collection {
+			if it.Track == nil {
+				continue
+			}
+			track := it.Track.toTrack()
+			track.Favorited = true
+			out = append(out, track)
+		}
+		nextHref = page.NextHref
 	}
 	return out, nil
 }

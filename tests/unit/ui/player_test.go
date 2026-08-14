@@ -7,12 +7,15 @@ import (
 	"time"
 
 	"github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"soundcloud-tui/internal/audio"
 	"soundcloud-tui/internal/soundcloud"
 	"soundcloud-tui/internal/ui/components/player"
+	"soundcloud-tui/internal/ui/styles"
 )
 
 func runFirstImmediateCommand(cmd tea.Cmd) []tea.Msg {
@@ -496,6 +499,24 @@ func TestPlayerComponent_ViewRendering(t *testing.T) {
 	assert.Contains(t, view, "Test Track")
 	assert.Contains(t, view, "Test Artist")
 	assert.Contains(t, view, "Playing") // Should show playing state
+}
+
+func TestPlayerComponent_RendersFavoritedStatus(t *testing.T) {
+	colorProfile := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(colorProfile) })
+
+	mockPlayer := &MockAudioPlayer{state: audio.StatePlaying}
+	component := player.NewPlayerComponent(mockPlayer, nil)
+	component.SetCurrentTrack(&soundcloud.Track{
+		ID:        123,
+		Title:     "Favorited Fixture",
+		User:      soundcloud.User{Username: "Artist"},
+		Favorited: true,
+	})
+	component.SetState(player.StatePlaying)
+
+	assert.Contains(t, component.View(), styles.ErrorStatusStyle.Render("❤️ Favorited"))
 }
 
 func TestPlayerComponent_BubbleTeaIntegration(t *testing.T) {

@@ -788,6 +788,9 @@ func (p *PlayerComponent) renderPlayingView() string {
 	} else {
 		status = styles.StatusStyle.Render("⏹ Stopped")
 	}
+	if p.currentTrack.Favorited {
+		status = lipgloss.JoinHorizontal(lipgloss.Left, status, " ", styles.ErrorStatusStyle.Render("❤️ Favorited"))
+	}
 
 	// Progress bar
 	var progressBar string
@@ -1008,9 +1011,13 @@ func (p *PlayerComponent) renderCompactTrackView(status string) string {
 	if p.currentTrack == nil {
 		return styles.StatusStyle.Render(status)
 	}
+	statusLine := styles.StatusStyle.Render(status)
+	if p.currentTrack.Favorited {
+		statusLine = lipgloss.JoinHorizontal(lipgloss.Left, statusLine, " ", styles.ErrorStatusStyle.Render("❤️ Favorited"))
+	}
 	return lipgloss.JoinVertical(
 		lipgloss.Left,
-		styles.StatusStyle.Render(status),
+		statusLine,
 		styles.TrackTitleStyle.Render(p.currentTrack.Title+" - "+p.currentTrack.Artist()),
 	)
 }

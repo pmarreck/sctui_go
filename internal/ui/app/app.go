@@ -23,6 +23,8 @@ type SoundCloudClient interface {
 	Library() ([]soundcloud.Playlist, error)
 	PlaylistTracks(playlistID int64) ([]soundcloud.Track, error)
 	FavoriteTracks() ([]soundcloud.Track, error)
+	TrackFavorited(trackID int64) (bool, error)
+	ToggleTrackFavorite(trackID int64) (bool, error)
 }
 
 // ViewType represents the different views in the application
@@ -86,10 +88,28 @@ type favoritesLoadedMsg struct {
 	err    error
 }
 
+type trackFavoriteStatusMsg struct {
+	trackID    int64
+	favorited  bool
+	generation uint64
+	err        error
+}
+
+type trackFavoriteToggledMsg struct {
+	trackID   int64
+	favorited bool
+	err       error
+}
+
+type favoritesRefreshMsg struct {
+	generation uint64
+}
+
 type libraryMouseTarget int
 
 const (
 	mouseTargetNone libraryMouseTarget = iota
+	mouseTargetSearchTrack
 	mouseTargetPlaylist
 	mouseTargetPlaylistTrack
 	mouseTargetFavoriteTrack
@@ -98,6 +118,7 @@ const (
 const mouseDoubleClickWindow = 400 * time.Millisecond
 
 const autoAdvanceDelay = 500 * time.Millisecond
+const favoritesRefreshDelay = 5 * time.Second
 
 const (
 	normalWheelStep = 1
@@ -169,13 +190,17 @@ type App struct {
 
 	// Collection playback survives leaving its source view, allowing next/previous
 	// and auto-advance to follow the selected playlist or favorites ordering.
-	playbackCollection       []soundcloud.Track
-	playbackCollectionIndex  int
-	playbackCollectionSource playbackCollectionSource
-	playbackNotice           string
-	playbackGeneration       uint64
+	playbackCollection         []soundcloud.Track
+	playbackCollectionIndex    int
+	playbackCollectionSource   playbackCollectionSource
+	playbackNotice             string
+	playbackGeneration         uint64
+	favoriteUpdatePending      bool
+	favoriteStatusGeneration   uint64
+	favoritesRefreshGeneration uint64
 
 	now       func() time.Time
+	delay     func(time.Duration, func(time.Time) tea.Msg) tea.Cmd
 	lastClick mouseClick
 }
 
@@ -206,8 +231,17 @@ func NewAppWithDependencies(client SoundCloudClient, audioPlayer audio.Player, s
 // NewAppWithDependenciesAndClock injects the double-click clock so mouse input
 // behavior stays deterministic under test without sleeping.
 func NewAppWithDependenciesAndClock(client SoundCloudClient, audioPlayer audio.Player, streamExtractor audio.StreamExtractor, now func() time.Time) *App {
+	return NewAppWithDependenciesAndClockAndDelay(client, audioPlayer, streamExtractor, now, tea.Tick)
+}
+
+// NewAppWithDependenciesAndClockAndDelay injects the click clock and delayed
+// message factory, keeping double-click and debounce behavior deterministic.
+func NewAppWithDependenciesAndClockAndDelay(client SoundCloudClient, audioPlayer audio.Player, streamExtractor audio.StreamExtractor, now func() time.Time, delay func(time.Duration, func(time.Time) tea.Msg) tea.Cmd) *App {
 	if now == nil {
 		now = time.Now
+	}
+	if delay == nil {
+		delay = tea.Tick
 	}
 	// Initialize components
 	searchComponent := search.NewSearchComponent(client)
@@ -229,6 +263,7 @@ func NewAppWithDependenciesAndClock(client SoundCloudClient, audioPlayer audio.P
 		playlistTracksState: loadNotStarted,
 		favoritesState:      loadNotStarted,
 		now:                 now,
+		delay:               delay,
 	}
 	application.setComponentSizes()
 	return application
@@ -337,7 +372,7 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, cmd tea.Cmd) {
 			return a, tea.Batch(cmds...)
 
 		case tea.KeyRunes:
-			// Handle volume controls globally
+			// Handle global playback controls without stealing Search input text.
 			if len(msg.Runes) > 0 {
 				switch string(msg.Runes) {
 				case "+", "=", "-":
@@ -348,6 +383,10 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, cmd tea.Cmd) {
 						cmds = append(cmds, playerCmd)
 					}
 					return a, tea.Batch(cmds...)
+				case "f":
+					if a.currentView != ViewSearch || a.searchComponent.GetState() != search.StateInput {
+						return a, a.toggleCurrentTrackFavorite()
+					}
 				}
 			}
 		}
@@ -362,15 +401,8 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, cmd tea.Cmd) {
 			}
 
 			// Handle track selection from search
-			if selectedTrack := a.searchComponent.GetSelectedTrack(); selectedTrack != nil {
-				a.clearPlaybackCollection()
-				// Don't clear selection immediately - wait for playback result
-				playCmd := player.PlayTrackMsg{Track: selectedTrack}
-				updatedPlayer, playerCmd := a.playerComponent.Update(playCmd)
-				a.playerComponent = updatedPlayer.(*player.PlayerComponent)
-				if playerCmd != nil {
-					cmds = append(cmds, playerCmd)
-				}
+			if playerCmd := a.playSelectedSearchTrack(); playerCmd != nil {
+				cmds = append(cmds, playerCmd)
 			}
 
 		case ViewPlayer:
@@ -436,13 +468,39 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, cmd tea.Cmd) {
 		a.favoritesError = nil
 		return a, nil
 
+	case trackFavoriteStatusMsg:
+		if msg.err != nil || msg.generation != a.favoriteStatusGeneration {
+			return a, nil
+		}
+		if track := a.playerComponent.GetCurrentTrack(); track != nil && track.ID == msg.trackID {
+			track.Favorited = msg.favorited
+		}
+		return a, nil
+
+	case trackFavoriteToggledMsg:
+		a.favoriteUpdatePending = false
+		if msg.err != nil {
+			a.playbackNotice = fmt.Sprintf("Could not update favorite: %v", msg.err)
+			return a, nil
+		}
+		if track := a.playerComponent.GetCurrentTrack(); track != nil && track.ID == msg.trackID {
+			track.Favorited = msg.favorited
+		}
+		return a, a.scheduleFavoritesRefresh()
+
+	case favoritesRefreshMsg:
+		if msg.generation != a.favoritesRefreshGeneration || a.favoritesState != loadLoaded {
+			return a, nil
+		}
+		return a, a.loadFavoritesCmd()
+
 	case player.PlaybackStartedMsg:
 		// Playback started successfully - reset search state
 		a.searchComponent.ClearSelection()
 		a.searchComponent.ResetToResults()
 		// Switch to player view to show playback
 		a.currentView = ViewPlayer
-		return a, nil
+		return a, a.loadTrackFavoriteStatus(msg.Track)
 
 	case player.PlaybackFailedMsg:
 		// Playback failed - reset search state and show error
@@ -580,13 +638,13 @@ func (a *App) renderFooter() string {
 		if a.hasPlaybackCollection() {
 			arrowControls += " • Shift+←→: Previous/Next Track"
 		}
-		helpText += " • Space: Play/Pause • " + arrowControls + " • +/-: Volume"
+		helpText += " • Space: Play/Pause • " + arrowControls + " • +/-: Volume • f: Favorite"
 	}
 
 	// Add view-specific help
 	switch a.currentView {
 	case ViewSearch:
-		helpText += " • Enter: Search • ↑↓: Navigate • Enter: Select"
+		helpText += " • Enter: Search • ↑↓: Navigate • Enter: Select • Click/DblClick: Select/Play"
 	case ViewPlayer:
 		// Player-specific controls already shown above
 		helpText += ""
@@ -627,6 +685,7 @@ func (a *App) refreshLibraryCmd() tea.Cmd {
 		cmds = append(cmds, a.loadPlaylistsCmd())
 	}
 	if a.favoritesState != loadLoading {
+		a.favoritesRefreshGeneration++
 		cmds = append(cmds, a.loadFavoritesCmd())
 	}
 	if a.playlistTracksState == loadLoaded && a.selectedPlaylist != nil {
@@ -667,6 +726,50 @@ func (a *App) loadFavoritesCmd() tea.Cmd {
 		tracks, err := a.soundCloudClient.FavoriteTracks()
 		return favoritesLoadedMsg{tracks: tracks, err: err}
 	}
+}
+
+// loadTrackFavoriteStatus refreshes Player feedback after audio actually
+// starts, when SoundCloud's single-track response exposes user_favorite.
+func (a *App) loadTrackFavoriteStatus(track *soundcloud.Track) tea.Cmd {
+	if track == nil || a.soundCloudClient == nil {
+		return nil
+	}
+	a.favoriteStatusGeneration++
+	generation := a.favoriteStatusGeneration
+	trackID := track.ID
+	return func() tea.Msg {
+		favorited, err := a.soundCloudClient.TrackFavorited(trackID)
+		return trackFavoriteStatusMsg{trackID: trackID, favorited: favorited, generation: generation, err: err}
+	}
+}
+
+// toggleCurrentTrackFavorite commits a server-confirmed toggle and permits
+// only one outstanding mutation to avoid racing repeated key presses.
+func (a *App) toggleCurrentTrackFavorite() tea.Cmd {
+	track := a.playerComponent.GetCurrentTrack()
+	if track == nil || a.soundCloudClient == nil || a.favoriteUpdatePending {
+		return nil
+	}
+	a.favoriteUpdatePending = true
+	a.favoriteStatusGeneration++
+	trackID := track.ID
+	return func() tea.Msg {
+		favorited, err := a.soundCloudClient.ToggleTrackFavorite(trackID)
+		return trackFavoriteToggledMsg{trackID: trackID, favorited: favorited, err: err}
+	}
+}
+
+// scheduleFavoritesRefresh coalesces successful mutations into one delayed
+// reload, while its generation makes older scheduled messages harmless.
+func (a *App) scheduleFavoritesRefresh() tea.Cmd {
+	if a.favoritesState != loadLoaded {
+		return nil
+	}
+	a.favoritesRefreshGeneration++
+	generation := a.favoritesRefreshGeneration
+	return a.delay(favoritesRefreshDelay, func(time.Time) tea.Msg {
+		return favoritesRefreshMsg{generation: generation}
+	})
 }
 
 func (a *App) handlePlaylistsKey(msg tea.KeyMsg) tea.Cmd {
@@ -750,6 +853,17 @@ func (a *App) playTrack(track *soundcloud.Track) tea.Cmd {
 	updatedPlayer, cmd := a.playerComponent.Update(player.PlayTrackMsg{Track: track})
 	a.playerComponent = updatedPlayer.(*player.PlayerComponent)
 	return cmd
+}
+
+// playSelectedSearchTrack starts Search's chosen result while preserving the
+// same collection-clearing behavior used by keyboard Enter.
+func (a *App) playSelectedSearchTrack() tea.Cmd {
+	selectedTrack := a.searchComponent.GetSelectedTrack()
+	if selectedTrack == nil {
+		return nil
+	}
+	a.clearPlaybackCollection()
+	return a.playTrack(selectedTrack)
 }
 
 // playCollectionTrack snapshots a playlist or Favorites ordering before
@@ -1046,7 +1160,15 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	switch a.currentView {
 	case ViewSearch:
 		contentRow := msg.Y - lipgloss.Height(a.renderHeader())
-		a.searchComponent.SelectVisibleResultAtRow(contentRow)
+		if !a.searchComponent.SelectVisibleResultAtRow(contentRow) {
+			return a, nil
+		}
+		index := a.searchComponent.GetSelectedIndex()
+		if a.isDoubleClick(mouseTargetSearchTrack, index) {
+			updatedSearch, _ := a.searchComponent.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			a.searchComponent = updatedSearch.(*search.SearchComponent)
+			return a, a.playSelectedSearchTrack()
+		}
 	case ViewPlaylists:
 		if a.playlistsMode == playlistModeList {
 			if index, ok := a.libraryItemAt(msg.Y, len(a.playlists), a.playlistSelectedIndex); ok {

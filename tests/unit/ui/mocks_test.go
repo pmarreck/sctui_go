@@ -140,12 +140,14 @@ func (m *MockStreamExtractor) ValidateStreamURL(ctx context.Context, streamURL s
 
 // MockSoundCloudClient implements soundcloud.ClientInterface for testing
 type MockSoundCloudClient struct {
-	SearchFunc      func(query string) ([]soundcloud.Track, error)
-	LibraryFunc     func() ([]soundcloud.Playlist, error)
-	PlaylistFunc    func(playlistID int64) ([]soundcloud.Track, error)
-	FavoritesFunc   func() ([]soundcloud.Track, error)
-	Authenticated   bool
-	AuthSourceValue string
+	SearchFunc         func(query string) ([]soundcloud.Track, error)
+	LibraryFunc        func() ([]soundcloud.Playlist, error)
+	PlaylistFunc       func(playlistID int64) ([]soundcloud.Track, error)
+	FavoritesFunc      func() ([]soundcloud.Track, error)
+	FavoriteStatusFunc func(trackID int64) (bool, error)
+	ToggleFavoriteFunc func(trackID int64) (bool, error)
+	Authenticated      bool
+	AuthSourceValue    string
 }
 
 func (m *MockSoundCloudClient) Search(query string) ([]soundcloud.Track, error) {
@@ -194,4 +196,18 @@ func (m *MockSoundCloudClient) FavoriteTracks() ([]soundcloud.Track, error) {
 		return m.FavoritesFunc()
 	}
 	return []soundcloud.Track{}, nil
+}
+
+func (m *MockSoundCloudClient) TrackFavorited(trackID int64) (bool, error) {
+	if m.FavoriteStatusFunc != nil {
+		return m.FavoriteStatusFunc(trackID)
+	}
+	return false, nil
+}
+
+func (m *MockSoundCloudClient) ToggleTrackFavorite(trackID int64) (bool, error) {
+	if m.ToggleFavoriteFunc != nil {
+		return m.ToggleFavoriteFunc(trackID)
+	}
+	return false, nil
 }
